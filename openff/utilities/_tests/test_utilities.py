@@ -1,4 +1,6 @@
 import os
+import threading
+import time
 
 import pytest
 
@@ -105,6 +107,48 @@ def test_temporary_cd():
     with temporary_cd(os.curdir):
         assert compare_paths(os.getcwd(), original_directory)
 
+    assert compare_paths(os.getcwd(), original_directory)
+
+
+def test_temporary_cd_thread_safe():
+    """Concurrent threads using temporary_cd should not interfere with each other's cwd."""
+    errors: list[BaseException] = []
+    seen_dirs: list[str] = []
+    lock = threading.Lock()
+
+    def worker(n: int) -> None:
+        try:
+            with temporary_cd():
+                cwd = os.getcwd()
+                with open("data.txt", "w") as f:
+                    f.write(str(n))
+                time.sleep(0.01)
+                with open("data.txt") as f:
+                    assert int(f.read()) == n
+                with lock:
+                    seen_dirs.append(cwd)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors
+    assert len(set(seen_dirs)) == 4
+
+
+def test_temporary_cd_reentrant():
+    """Nested temporary_cd calls in the same thread must not deadlock."""
+    original_directory = os.getcwd()
+    with temporary_cd():
+        outer_dir = os.getcwd()
+        with temporary_cd():
+            inner_dir = os.getcwd()
+            assert not compare_paths(outer_dir, inner_dir)
+        assert compare_paths(os.getcwd(), outer_dir)
     assert compare_paths(os.getcwd(), original_directory)
 
 
