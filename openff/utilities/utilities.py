@@ -1,6 +1,7 @@
 import errno
 import importlib
 import os
+import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import wraps
@@ -9,6 +10,8 @@ from tempfile import TemporaryDirectory
 from typing import Any, Literal, TypeVar
 
 from openff.utilities.exceptions import MissingOptionalDependencyError
+
+_TEMPORARY_CD_LOCK = threading.RLock()
 
 # https://mypy.readthedocs.io/en/stable/generics.html#declaring-decorators
 
@@ -169,20 +172,22 @@ def temporary_cd(directory_path: str | None = None) -> Generator[None, None, Non
         yield
         return
 
-    old_directory = os.getcwd()
+    with _TEMPORARY_CD_LOCK:
+        old_directory = os.getcwd()
 
-    try:
         if directory_path is None:
             with TemporaryDirectory() as new_directory:
                 os.chdir(new_directory)
-                yield
-
+                try:
+                    yield
+                finally:
+                    os.chdir(old_directory)
         else:
             os.chdir(directory_path)
-            yield
-
-    finally:
-        os.chdir(old_directory)
+            try:
+                yield
+            finally:
+                os.chdir(old_directory)
 
 
 def get_data_dir_path(relative_path: str, package_name: str) -> str:
